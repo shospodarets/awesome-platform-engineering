@@ -205,3 +205,4 @@ A curated list of tools and resources for Platform Engineering.
 - [DevSecOps resources and tooling](https://github.com/TaptuIT/awesome-devsecops/)
 - [Architecture- Cloud Design Patterns](https://learn.microsoft.com/en-us/azure/architecture/patterns/)
 - [PlatformCon](https://platformcon.com) - The world's largest platform engineering conference.
+- [PLATFORMday](https://platformday.com/) - One-day in-person platform engineering conferences, held in New York, San Francisco and London in 2027.
