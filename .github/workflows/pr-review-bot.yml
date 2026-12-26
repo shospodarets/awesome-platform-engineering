@@ -1,18 +1,22 @@
 name: PR review bot
 
-# Reviews list submissions with Claude and merges, declines, asks for changes or escalates to the
-# maintainer. Runs from the base branch only (pull_request_target): the PR's code is never checked
-# out or executed; its README is read through the API and linted as data in a job without secrets.
+# Reviews list pull requests and GitHub issues with Claude and resolves them automatically
+# (merge/add, request changes, or decline with a short factual reason). Escalates to the maintainer
+# only for repeatable submitters/items, clarification requests, complaints/appeals, legal/security/bug
+# issues, or persistent bot health failures. Runs from the base branch only (pull_request_target):
+# PR code is never checked out or executed; README changes are linted as data in secret-free jobs.
 
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, edited, ready_for_review]
+  issues:
+    types: [opened, reopened, edited]
   issue_comment:
-    types: [created]
+    types: [created, edited]
   workflow_dispatch:
     inputs:
       prs:
-        description: 'PR numbers, comma separated (empty = every open PR; "selftest" = test the escalation email)'
+        description: 'PR or Issue numbers, comma separated (empty = sweep all open PRs & issues; "selftest" = test the escalation email)'
         required: false
         default: ''
       dry_run:
@@ -20,7 +24,7 @@ on:
         type: boolean
         default: true
   schedule:
-    # backstop sweep: catches anything a missed or failed event left behind
+    # backstop sweep: catches anything a missed or failed event left behind (open PRs, open issues, recent closed replies)
     - cron: '23 8 * * *'
 
 permissions: {}
@@ -28,11 +32,14 @@ permissions: {}
 jobs:
   plan:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
       prs: ${{ steps.plan.outputs.prs }}
+      issues: ${{ steps.plan.outputs.issues }}
       run: ${{ steps.plan.outputs.run }}
+      needs_pr_lint: ${{ steps.plan.outputs.needs_pr_lint }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,8 +58,9 @@ jobs:
   readme-lint:
     name: readme-lint
     needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: needs.plan.outputs.run == 'true' && needs.plan.outputs.needs_pr_lint == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -62,36 +70,19 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Lint each PR's README (as data, with the base repo's trusted linter)
+      - name: Lint each PR's README (fail-closed multiset linter, secret-free)
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           github_token: ${{ github.token }}   # awesome-lint's GitHub rule, avoids anonymous rate limits
           PRS: ${{ needs.plan.outputs.prs }}
-        run: |
-          mkdir -p lint
-          if [ "$PRS" = "[]" ]; then
-            PRS=$(gh pr list -R "$GITHUB_REPOSITORY" --state open --limit 100 --json number --jq '[.[].number]')
-          fi
-          cp README.md /tmp/base-README.md
-          # only problems the PR introduces count: compare against the problems main already has
-          npx --no-install awesome-lint 2>&1 | grep -E '✖|⚠' | sed -E 's/[0-9]+:[0-9]+//; s/[[:space:]]+/ /g' | grep -v -E '^ ?✖ Linting' | sort -u > /tmp/base-errors.txt || true
-          for n in $(echo "$PRS" | jq -r '.[]'); do
-            sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$n" --jq .head.sha) || continue
-            if ! gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/README.md?ref=$sha" > README.md; then
-              cp /tmp/base-README.md README.md; continue
-            fi
-            out=$(npx --no-install awesome-lint 2>&1) || true
-            new=$(printf '%s\n' "$out" | grep -E '✖|⚠' | sed -E 's/[0-9]+:[0-9]+//; s/[[:space:]]+/ /g' | grep -v -E '^ ?✖ Linting' | sort -u | comm -23 - /tmp/base-errors.txt | grep -v -i -E 'rate limit|problem trying to connect|should be on github' || true)
-            if [ -z "$new" ]; then ok=true; else ok=false; fi
-            jq -n --argjson pr "$n" --arg sha "$sha" --argjson ok "$ok" --arg new "$new" --arg out "$out" \
-              '{pr:$pr, sha:$sha, ok:$ok, summary:($new | split("\n") | join("; ") | .[0:600]), output:($out | .[0:4000]), source:"pr-review-bot lint"}' \
-              > "lint/lint-$n.json"
-          done
-          cp /tmp/base-README.md README.md
+        run: PYTHONPATH=.github/pr-bot python -m bot pr-lint --prs "$PRS" --out-dir lint --repo-dir .
       - uses: actions/upload-artifact@v4
         with:
           name: lint
@@ -101,8 +92,9 @@ jobs:
 
   act:
     needs: [plan, readme-lint]
-    if: always() && needs.plan.outputs.run == 'true'
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && (needs.readme-lint.result == 'success' || needs.readme-lint.result == 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # one bot action at a time, first in first out: no dropped events, no merge races, and the
     # Anthropic org's low concurrent-connection limit is never exceeded
     concurrency:
@@ -112,8 +104,10 @@ jobs:
     permissions:
       contents: write        # merge PRs
       pull-requests: write   # comment, label, close, reopen
-      issues: write          # labels, assignment, failure issue
+      issues: write          # labels, assignment, close/lock issues, failure issue
       actions: write         # dispatch the GitHub Pages workflow after a merge
+    outputs:
+      has_issue_additions: ${{ steps.act.outputs.has_issue_additions }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -131,23 +125,108 @@ jobs:
         with:
           name: lint
           path: lint
-      - name: Review and act
+      - id: act
+        name: Review and act
         working-directory: .github/pr-bot
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           PR_BOT_LINT_DIR: ${{ github.workspace }}/lint
+          PR_BOT_ISSUE_ADDITIONS_OUT: ${{ github.workspace }}/issue-additions/additions.json
           PR_BOT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
           PRS: ${{ needs.plan.outputs.prs }}
+          ISSUES: ${{ needs.plan.outputs.issues }}
           PR_BOT_DISPATCH_PRS: ${{ inputs.prs }}
-        run: python -m bot run --prs "$PRS"
+        run: python -m bot run --prs "$PRS" --issues "$ISSUES"
+      - uses: actions/upload-artifact@v4
+        if: steps.act.outputs.has_issue_additions == 'true'
+        with:
+          name: issue-additions
+          path: issue-additions/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  issue-lint:
+    # Secret-free isolation: lints candidate README additions proposed from Issues without API secrets
+    # or write permissions, binding exact base README blob SHA and candidate SHA-256.
+    needs: act
+    if: always() && !cancelled() && needs.act.result == 'success' && needs.act.outputs.has_issue_additions == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/download-artifact@v4
+        with:
+          name: issue-additions
+          path: issue-additions
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Lint candidate issue README additions (fail-closed, content-bound, secret-free)
+        env:
+          github_token: ${{ github.token }}
+        run: PYTHONPATH=.github/pr-bot python -m bot issue-lint --additions issue-additions/additions.json --out-dir issue-lint --repo-dir .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: issue-lint
+          path: issue-lint/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  issue-apply:
+    # Commits content-bound, lint-verified issue additions to main without API secrets.
+    needs: [act, issue-lint]
+    if: always() && !cancelled() && needs.act.result == 'success' && needs.act.outputs.has_issue_additions == 'true' && needs.issue-lint.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: pr-review-bot-act
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: write
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/pr-bot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: issue-additions
+          path: issue-additions
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: issue-lint
+          path: issue-lint
+      - name: Apply content-bound lint-verified issue additions
+        working-directory: .github/pr-bot
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m bot issue-apply --additions "${{ github.workspace }}/issue-additions/additions.json" --lint-dir "${{ github.workspace }}/issue-lint"
 
   notify:
-    # a crash outside the bot's own error handling (setup, install, lint) must still reach the maintainer:
-    # failure emails of PR-triggered runs go to the contributor who triggered them, not to him
-    needs: [plan, readme-lint, act]
-    if: failure()
+    # A crash outside the bot's own error handling must still reach the maintainer (never during dry_run).
+    needs: [plan, readme-lint, act, issue-lint, issue-apply]
+    if: failure() && !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       issues: write
     steps:
