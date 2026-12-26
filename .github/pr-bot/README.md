@@ -1,92 +1,92 @@
-# PR review bot
+# PR & Issue review bot
 
-Reviews every pull request to this list with Claude and resolves it without the maintainer:
+Reviews pull requests and GitHub issues on `shospodarets/awesome-platform-engineering` with Claude
+(`claude-opus-5-6`) and resolves them automatically without interrupting the maintainer:
 
 | Outcome | What the bot does |
 |---|---|
-| Merge | merges, thanks the contributor, redeploys the GitHub Pages site |
-| Merge refused by GitHub | asks the contributor to update the branch; retries in maintainer runs; escalates after 14 quiet days ([below](#when-github-refuses-the-merge)) |
-| Decline | explains the reason, invites a comment with evidence, closes the PR |
-| Request changes | lists the fixes (e.g. awesome-lint errors); re-checks on every push; closes after 14 quiet days |
-| Escalate | assigns @shospodarets, labels `needs-maintainer`, comments with `pr-bot-escalation` |
+| PR Merge | merges, posts a short factual reason why it was merged, redeploys the GitHub Pages site |
+| Issue Addition (Option A) | builds a sanitized single-line entry, runs secret-free `awesome-lint`, commits to `main`, redeploys Pages, posts commit link + short reason, closes issue as `completed` (falls back to PR invite if lint fails) |
+| Merge refused by GitHub | asks the contributor to update the branch; retries in maintainer runs (preserving the merge reason); escalates after 14 quiet days |
+| Decline (PR or Issue) | explains the factual reason, closes the PR or closes the issue as `not_planned` |
+| Request changes (PR) | lists the fixes (e.g. awesome-lint errors or stray files); re-checks on every push; closes after 14 quiet days |
+| Escalate | assigns `@shospodarets`, labels `needs-maintainer`, comments with `pr-bot-escalation` |
 
 Every comment ends with `_* sent by AI_`.
 
+## When the maintainer is notified (strict escalation boundary)
+
+Normal PRs and tool-suggestion issues (including bot-opened suggestions like `andonos[bot]`) always
+resolve automatically with a short reason. The bot brings an item to the maintainer's email ONLY when:
+
+1. **Repeatable submitter or repeatable item** (deterministic, across all PRs and Issues):
+   - A submitter with a prior turned-down/escalated/open item, or submitting another independent addition
+     (1-time maintenance edits to an already-listed entry like PR #89 and PRs invited from a `completed`
+     issue like Issue #102 still self-resolve).
+   - A project/URL/repo/domain that appeared in a prior declined, escalated, or open PR/Issue.
+   - Protected by a **per-submitter flood cap**: if a submitter already has an open or recent (30-day)
+     escalation, subsequent flood items are closed automatically referencing the existing escalation.
+2. **Clarifications, complaints, or appeals** (in comments on PRs or Issues, open or closed):
+   - Asking why a submission was declined, questioning the criteria/decision, complaining, disputing, or
+     asking for a human -> escalates immediately.
+   - Post-decline replies never trigger bot arguments; calm `new_evidence` gets at most 1 automatic
+     re-review and escalates if it would decline again.
+   - Simple acknowledgements ("thanks"), withdrawals, `fix_pushed`, and spam stay quiet.
+3. **Legal, takedown, abuse, security, or real repo/README bug reports** (e.g. broken links or site bugs).
+4. **Bot health / infrastructure failures** (deduplicated `pr-bot:health` issue) or an approved fork merge
+   refused by GitHub for 14 days.
+
 ## How a decision is made
 
-1. **Deterministic evidence** (`bot/signals.py`): the README diff (entries added, removed, edited,
-   duplicates, section), awesome-lint on the PR's README, and for each GitHub repository: stars at
-   submission time from GitHub's daily star history, forks, contributors, releases, outside issue
-   authors, a sample of the newest forks' owners, and whether the submitter is affiliated.
-2. **Hard gates** (`bot/decide.py`, `pre_llm`): drafts and maintainer PRs are skipped; PRs touching other
-   files or removing entries are escalated; exact duplicates and hidden instructions to AI reviewers are
-   declined.
-3. **Claude's review** (`bot/llm.py`, Opus 5.5 with web search) against [`policy.md`](policy.md), the
-   maintainer's criteria distilled from 70+ past PR decisions.
-4. **Safety net** (`post_llm`): a merge needs 50+ stars without fake-star flags, or 5+ independent public
-   usage sources across 3+ domains; low-confidence decisions and declines of established projects are
-   escalated instead.
-
-Replies on a PR are triaged: only the PR author's replies drive the bot. New evidence triggers a re-review
-(and a reopen + merge if it now passes, at most twice), questions get an answer, complaints and long
-back-and-forth are escalated. A takedown, abuse, legal or security report from anyone is escalated without a
-model call. If the maintainer reopens a PR the bot closed, the bot leaves that PR to him.
-
-## When GitHub refuses the merge
-
-GitHub can refuse the Actions token's merge of a **fork** branch based on an older `main` that lacks its newer
-workflow changes: `403 Resource not accessible by integration`
-([#90](https://github.com/shospodarets/awesome-platform-engineering/pull/90), 25 November 2026). `GITHUB_TOKEN`
-can never hold the `workflows` permission, and GitHub does not apply the refusal consistently (a
-maintainer-dispatched run merged [#76](https://github.com/shospodarets/awesome-platform-engineering/pull/76),
-which had the same gap). When the merge is refused and `main` changed
-`.github/workflows/` since the branch point, the bot:
-
-- asks the contributor, once per commit, to update the branch (label `pr-bot:approved-needs-rebase`); the push
-  gets a normal review, which merges it if it still passes;
-- retries the approved merge in every run the maintainer starts: the daily sweep (a schedule's actor is whoever
-  last edited the cron line) and *Run workflow*. No model reviews that commit again, so the retry only merges a
-  quiet PR: nobody but the bot has commented or reviewed since the approving review read the PR, and the title
-  and description are unchanged. Otherwise it waits for the author's push or the maintainer's `/bot review` (a
-  fresh review that reads the PR's comments, though not its reviews, and restarts the count). The hard gates,
-  possible duplicates and the entry's link and repositories are checked again against the current `main`; a
-  failed check declines (an exact duplicate) or escalates;
-- after 14 days without activity escalates to the maintainer instead of closing an approved entry.
-
-A refusal without such a workflow gap, or with a token that lost `contents: write`, is still reported as a bot
-failure.
+1. **Deterministic evidence** (`bot/signals.py`): README diff at the merge base (with 1-for-1 same-section
+   rename detection), secret-free `awesome-lint`, SSRF-safe link checks (including `old_link_check`
+   redirects and GitHub repo-ID checks for renames), per-entry repository stats (stars at submission,
+   fake-star flags, forks, contributors, releases, outside issue authors, ghost-forker audit), and unified
+   PR+Issue prior history.
+2. **Hard gates** (`bot/decide.py`): drafts, maintainer items, and `pr-bot:health` skipped; prompt
+   injections declined; repeat submitters/items escalated (with flood cap); non-README/sensitive file edits
+   declined; exact first-time duplicates auto-declined.
+3. **Claude Opus 5.6 review** (`bot/llm.py`, `web_search` max 8, `web_fetch` max 10 @ 8k tokens) against
+   [`policy.md`](policy.md).
+4. **Hard safety net** (`post_llm` / `post_llm_issue`): per-entry popularity proof (50+ organic stars on
+   the entry's own linked repo, or 5+ unique retrieved independent URLs across 3+ domains); authoritative
+   verification for `same_host_link_fix` and renames; strict URL pinning and secret-free `issue-lint` ->
+   atomic `issue-apply` for Issue additions. Unproven suggestions decline deterministically with measured
+   facts rather than escalating.
 
 ## Maintainer controls
 
-- Comment `/bot review` on a PR to force a fresh review.
-- Escalated PRs (`needs-maintainer`) are left alone; decide them yourself.
-- Change the judgment by editing [`policy.md`](policy.md); change hard thresholds in `bot/decide.py`.
-- Actions → *PR review bot* → *Run workflow*: list PR numbers (empty = all open PRs), `dry_run` to only
-  print the plan, or `selftest` to send a test escalation email. With `dry_run` off it also retries at once
-  a merge GitHub refused.
+- Comment `/bot review` on any PR or Issue to force a fresh review (bypasses the repeat gate).
+- Escalated items (`needs-maintainer`) are left alone for the maintainer to decide.
+- Reopening a bot-closed PR or Issue as `@shospodarets` labels `needs-maintainer` and hands it to him.
+- Edit [`policy.md`](policy.md) to adjust judgment; edit `bot/decide.py` for hard thresholds or
+  `REPEAT_SUBMITTER_ANY_PRIOR`.
+- Actions -> *PR review bot* -> *Run workflow*: comma-separated PR or Issue numbers (empty = full sweep of
+  open PRs, open issues, and recent closed comments), `dry_run`, or `selftest` for a test escalation email.
 
-## Notifications
+## Notifications & Actions policy
 
-Gmail (shospodarets@gmail.com) marks PR notifications from this repository read, except mail with
-`Cc: assign@noreply.github.com`, `Cc: ci_activity@noreply.github.com` or the phrase `pr-bot-escalation`,
-which stays unread, starred and important. GitHub keeps the assign reason for the whole thread, so once a
-PR is escalated every later reply on it reaches the maintainer unread too.
-Issues (not PRs) and failed Actions runs also stay unread. If the bot itself fails (e.g. API credit
-exhausted, or a run crashes), it opens one "PR review bot needs attention" issue assigned to the maintainer.
-Close it once fixed: while it is open, later failures open no new issue.
+- **GitHub Actions Policy 6980** restricts `.github/workflows/pr-review-bot.yml` to
+  `["pull_request_target", "issues", "issue_comment", "workflow_dispatch", "schedule"]`.
+- **Gmail (`shospodarets@gmail.com`)**:
+  - Filter A archives and marks read routine PR and Issue notifications from this repo (`{subject:PR subject:Issue}`),
+    excluding `cc:assign@noreply.github.com`, `cc:ci_activity@noreply.github.com`,
+    `cc:security_alert@noreply.github.com`, `cc:review_requested@noreply.github.com`, and
+    `(from:"github-actions" "pr-bot-escalation")`.
+  - Filter B stars, labels `Other/Open Source`, and marks important those escalations/alerts so they stay
+    unread.
 
 ## Cost and keys
 
-`ANTHROPIC_API_KEY` is a repository secret: key `awesome-platform-engineering-pr-bot` in the personal
-Claude Console organisation, workspace `awesome-platform-engineering` with a $30/month spend cap and an
-email alert at $20. A review costs roughly $0.05–0.15.
+`ANTHROPIC_API_KEY` is a repository secret (`awesome-platform-engineering-pr-bot` in the personal Claude
+Console workspace, $30/month spend cap, $20 alert). Per-item review caps (`MAX_REVIEWS_PER_ITEM = 3`),
+content-digest deduplication, and deterministic declines keep monthly spend well under the cap.
 
 ## Development
 
-```
+```bash
 cd .github/pr-bot
-pip install -r requirements.txt pytest
-python -m pytest -q tests
-GITHUB_TOKEN=... ANTHROPIC_API_KEY=... python -m bot review 77          # dry run, prints the decision
-GITHUB_TOKEN=... ANTHROPIC_API_KEY=... python -m bot backtest 44 45     # replay past PRs as of their creation
+uv run --with pytest --with anthropic python3 -m pytest -q tests
+GITHUB_TOKEN=... ANTHROPIC_API_KEY=... python3 -m bot review 103       # dry run on a PR or Issue
+GITHUB_TOKEN=... ANTHROPIC_API_KEY=... python3 -m bot backtest 86 89 99
 ```
