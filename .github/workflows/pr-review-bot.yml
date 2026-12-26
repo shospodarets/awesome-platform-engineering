@@ -79,7 +79,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Lint each PR's README (fail-closed multiset linter, secret-free)
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           github_token: ${{ github.token }}   # awesome-lint's GitHub rule, avoids anonymous rate limits
           PRS: ${{ needs.plan.outputs.prs }}
         run: PYTHONPATH=.github/pr-bot python -m bot pr-lint --prs "$PRS" --out-dir lint --repo-dir .
