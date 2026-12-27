@@ -121,6 +121,7 @@ A curated list of tools and resources for Platform Engineering.
 - [Istio- open source service mesh](https://istio.io/)
 - [Kong- API Gateway and Service Connectivity Platform](https://konghq.com/)
 - [Traefik- Cloud Native Application Proxy](https://traefik.io/)
+- [Kaeso](https://github.com/logicplanes/kaeso) - MIT Rust self-hosted AI gateway with hard or soft budgets, SSO, roles, and audit logs.
 
 ## Tooling— Testing and Metrics
 - [SonarQube- continuous code quality inspection](https://www.sonarsource.com/products/sonarqube/)
