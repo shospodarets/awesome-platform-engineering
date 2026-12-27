@@ -132,6 +132,7 @@ A curated list of tools and resources for Platform Engineering.
 - [Hydra Lab: build your intelligent cloud testing system](https://github.com/microsoft/HydraLab)
 - [OrcaReplay- record an agent or service run at its LLM-provider boundary and replay it offline, with no provider call and no API key](https://github.com/Continuum-AI-Corp/OrcaReplay)
 - [SnowOps Labs- local Kubernetes platform simulator that injects reversible faults and grades the fix](https://github.com/snowops-oss/snowopslabs)
+- [MiniPerf- deterministic AI tests for APIs, browsers and load, written in plain English and YAML](https://github.com/MaxoPerf/miniperf)
 
 ## Tooling— Observability and Cost Optimization
 - [Netdata- Open-source infrastructure monitoring](https://www.netdata.cloud/)
