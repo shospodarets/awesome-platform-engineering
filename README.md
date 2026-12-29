@@ -83,6 +83,7 @@ A curated list of tools and resources for Platform Engineering.
 - [Terramate - Infrastructure as Code collaboration, visibility and observability platform](https://terramate.io)
 - [Kumoss - Open-source, self-hosted AI assistant that plugs into your existing Git, LLM and identity stack, turning plain-language day-2 requests into plan-validated Terraform/OpenTofu pull requests with drift reconciled](https://github.com/InditexTech/kumoss)
 - [Enroute - extremely scalable Git infrastructure on object storage, with a gRPC API and hooks for building internal code hosting](https://github.com/enroute-sh/enroute)
+- [SuperCI](https://github.com/supercorp-ai/superci) - Open-source CI router that distributes GitHub Actions and GitLab CI jobs across self-hosted machines and cloud providers.
 
 ## Tooling— Security and Policies
 - [terrascan- detect compliance and security violations in IaC/Terraform](https://github.com/tenable/terrascan)
