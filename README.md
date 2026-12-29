@@ -118,6 +118,7 @@ A curated list of tools and resources for Platform Engineering.
 - [Levelrail](https://levelrail.com) - Lightweight, open source, self-hosted deployment platform in one Go binary: git push to your own servers with automatic HTTPS, rollbacks and built-in metrics and logs.
 
 ## Tooling— Service mesh, API Gateway and App Proxies
+- [AISIX](https://api7.ai/ai-gateway) - Self-hosted AI gateway for routing model requests across providers with rate limits and failover.
 - [BunkerWeb](https://github.com/bunkerity/bunkerweb) - Open-source Web Application Firewall and reverse proxy.
 - [Istio- open source service mesh](https://istio.io/)
 - [Kong- API Gateway and Service Connectivity Platform](https://konghq.com/)
